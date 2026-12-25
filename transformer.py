@@ -1,74 +1,76 @@
 import numpy as np 
 
 
-def softmax(x):
-    x = x -np.max(x, axis= -1, keepdims= True)
-    exp_values = np.exp(x)
-    return exp_values/ np.sum(exp_values, axis=-1, keepdims=True)
+rng = np.random.default_rng(42)
+
+vocabulary = ["I", "love", "cats", "and", "dogs", "she", "he", "it"]
+
+d_model = 512
+attention_heads = 8
+context_max = 16
+
+d_k = d_model//attention_heads # d_k and d_q are the same size for attention multiplication
+d_v = 64
+
+vocabualry_ids = [ word:index for index, word in enumerate(vocabulary) ]
+
+embedding_matrix = rng.normal(0, 0.2, (len(vocabulary),d_model))
+
+position_matrix = rng.normal(0, 0.2, (context_max, d_model))
+
+W_Q = rng.normal(0, 0.2, (attention_heads, d_model, d_k))
+W_K = rng.normal(0, .2, (attention_heads, d_model, d_k))
+W_V = rng.normal(0, 0.2, (attention_heads, d_model, d_v))
+
+W_O = rng.normal(0, 0.2, (attention_heads * d_v,d_model))
 
 
-def attention_head(x, W_Q, W_K, W_V):
-    Q = x @ W_Q # query of all tokens
-    K = x @ W_K # key of all tokens
-    V = x @ W_V # value of all tokens
+def tokenizer(str, vocabulary_ids):
+    str = str.split()
+    return [vocabulary_ids[word] for word in str]
+
+def embedding(tokens, embeding_matrix):
+    return embeding_matrix[tokens]
+
+def positioning(token_vectors, position_matrix):
+    # we use random, paper does sinc and cosins to calculate
+    position_vectors = position_matrix[0:len(token_vectors)]
+    return token_vectors + position_vectors
+
+def attention(X, W_Q, W_K, W_V, d_k):
+    Q = X @ W_Q 
+    K = X @ W_K 
+    V = X @ W_V
+
+    score = Q @ K.T/np.sqrt(d_k)
+    score = score - np.max(score, -1,keepdims=True)
+    ex_score = np.exp(score)
+    attention_wights = ex_score/ np.sum(ex_score,-1, keepdims=True)
+    return attention_wights @ V
+
+def multi_head(heads, W_O):
+    conc = np.concatenate(heads, axis= -1)
+    return conc @ W_O
 
 
-    # attention
-    attention_score = Q @ K.T / np.sqrt(W_Q.shape[-1]) 
+sentence = "I love dogs"
+tokens = tokenizer(sentence, vocabulary_ids)
+embeded_tokens = embedding(tokens, embedding_matrix)
+em_tokens_with_position = positioning(embeded_tokens, position_matrix)
 
-    # mask
-    temp_matrix = np.ones_like(attention_score, dtype= bool)
-    triangular_part_of_matrix = np.triu(temp_matrix, k= 1)
+heads = []
+for i in range(attention_heads): 
+    attention_head = attention(em_tokens_with_position, W_Q[i], W_K[i], W_V[i], d_k)
+    heads.append(attention_head)
 
-    attention_score[triangular_part_of_matrix] = -np.inf
-    attention_weights = softmax(attention_score)
+multi_head_attention = multi_head(heads, W_O)
 
-    head_output = attention_weights  @ V
-    return head_output
+# sum and normalization
+embeded_tokens = embeded_tokens + multi_head_attention
 
+gamma = np.zeros(d_model)
+betta = np.ones(d_model)
 
-rng = np.random.default_rng(40)
-dimension_model = 8
-number_of_heads = 2
-context_max = 16 # 16 words max context
-
-vocabulary = ["I", "love", "cats", "dogs", "you", "he", "she", "it", "hate", "see"]
-word_to_index = {word: index for index, word in enumerate(vocabulary)}
-
-embeding_matrix = rng.normal(loc= 0, scale= 0.2, size= (len(vocabulary), dimension_model))
-
-sentence = "I love cats"
-token_ids= [word_to_index[word] for word in sentence.split()]
-token_vectors = embeding_matrix[token_ids]
-
-position_matrix = rng.normal(loc=0, scale= 0.2, size= (context_max, dimension_model))
-
-prompt_words_positions = position_matrix[:len(token_ids)]
-
-vecotrs_after_position_added = token_vectors + prompt_words_positions # 
-
-dimension_heads = dimension_model// number_of_heads
-
-head_size = (number_of_heads, dimension_model, dimension_heads)
-
-W_Q = rng.normal(loc=0, scale= 0.2, size= head_size) 
-W_K = rng.normal(loc=0, scale= 0.2, size= head_size)
-W_V = rng.normal(loc=0, scale= 0.2, size= head_size)
-
-head_output = []
-
-for i in range(number_of_heads):
-    output = attention_head(vecotrs_after_position_added, W_Q[i], W_K[i], W_V[i])
-    head_output.append(output)
-
-combined_heads = np.concatenate(head_output, axis= 1)
-
-W_O = rng.normal(0, 0.2, (dimension_model, dimension_model)) # 8,8
-
-attention_output = combined_heads @ W_O
-
-print(W_Q.shape)               # (2, 8, 4)
-print(head_output[0].shape)    # (3, 4)
-print(head_output[1].shape)    # (3, 4)
-print(combined_heads.shape)    # (3, 8)
-print(attention_output.shape)  # (3, 8)
+def layr_normalization(x, gamme, betta, epsilon):
+    
+                   
